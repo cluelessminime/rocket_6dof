@@ -1,0 +1,6 @@
+# Plan: 6-DOF Rocket simulator,
+# Goal: Rotating Earth, Wind, Atmosphere, Gravity, Analytical Aerodynamics and Table-based, Thrust, Mass properties, GNC orientated
+# 1st Goals:
+#   Model Earth Atmosphere function (altitude, temperature, pressure, density). 
+#   Gravity model (altitude, latitude, longitude).
+#   6-DOF Rotating Earth dynamics simulation + Mass Constant + Constant (CL, CD, Cm). 
