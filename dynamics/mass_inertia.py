@@ -11,11 +11,13 @@ def find_m_f(m_p, ox_fuel_ratio) -> float:
 
     return m_f
 
+
 def find_m_o(m_p, ox_fuel_ratio) -> float:
 
     m_o = m_p - m_p / (1 + ox_fuel_ratio)
 
     return m_o
+
 
 def instant_mass(
         t,
@@ -28,52 +30,54 @@ def instant_mass(
 
     return mass
 
+
 def instant_mass_propellant(t, m_p_init, m_dot_p) -> float:
 
     return max(m_p_init - m_dot_p * t, 0)
 
+
 def instant_cg(
         m_s,
-        ox_fuel_ratio,
-        m_p,
+        m_f,
+        m_o,
         cg_s,
         cg_f,
         cg_o
 ) -> float:
 
-    m_f = find_m_f(m_p, ox_fuel_ratio)
-    m_o = find_m_o(m_p, ox_fuel_ratio)
-
-    cg = (cg_s * m_s + cg_f * m_f + cg_o * m_o)/(m_s + m_p)
+    cg = (cg_s * m_s + cg_f * m_f + cg_o * m_o)/(m_s + m_f + m_o)
 
     return cg
 
+
 def instant_cg_f(
         m_f,
-        m_init_f,
-        cg_init_f,
-        cg_fin_f
+        m_f_init,
+        cg_f_init,
+        cg_f_final
 ) -> float:
 
-    cg_f = (1 - (m_f/m_init_f)) * cg_fin_f + (m_f / m_init_f) * cg_init_f
+    cg_f = (1 - (m_f/m_f_init)) * cg_f_final + (m_f / m_f_init) * cg_f_init
 
     return cg_f
 
+
 def instant_cg_o(
         m_o,
-        m_init_o,
-        cg_init_o,
-        cg_fin_o
+        m_o_init,
+        cg_o_init,
+        cg_o_final
 ) -> float:
 
-    cg_o = (1 - (m_o/m_init_o)) * cg_fin_o + (m_o / m_init_o) * cg_init_o
+    cg_o = (1 - (m_o/m_o_init)) * cg_o_final + (m_o / m_o_init) * cg_o_init
 
     return cg_o
 
+
 def inertia_tensor(
         m_s,
-        ox_fuel_ratio,
-        m_p,
+        m_f,
+        m_o,
         D_j,
         L_s,
         L_f,
@@ -83,25 +87,22 @@ def inertia_tensor(
         d_o
 ) -> np.ndarray:
 
-    m_f = find_m_f(m_p, ox_fuel_ratio)
-    m_o = find_m_o(m_p, ox_fuel_ratio)
-
-    J_zz = (1/8) * (m_s + m_p) * D_j**2
+    J_zz = (1/8) * (m_s + m_f + m_o) * D_j**2
 
     J_s =  (1/12) * (m_s*L_s**2 + m_f*L_f**2 + m_o*L_o**2) + m_s*d_s**2 + m_f*d_f**2 + m_o*d_o**2
 
     return np.diag([J_s, J_s, J_zz])
 
 # lengths
-def find_L_f(cg_f, cg_fin_f) -> float:
+def find_L_f(cg_f, cg_f_final) -> float:
 
-    L_f = 2 * (cg_f - cg_fin_f)
+    L_f = 2 * (cg_f - cg_f_final)
 
     return L_f
 
-def find_L_o(cg_o, cg_fin_o) -> float:
+def find_L_o(cg_o, cg_o_final) -> float:
 
-    L_o = 2 * (cg_o - cg_fin_o)
+    L_o = 2 * (cg_o - cg_o_final)
 
     return L_o
 

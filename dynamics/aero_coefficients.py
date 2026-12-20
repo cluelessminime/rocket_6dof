@@ -77,9 +77,9 @@ def mach_std_deviation(Mach, delta) -> float:
     
     return sigma_a
 
-def f_g(sigma_a) -> float:
+def f_g(sigma_a, seed) -> float:
     # Generates a random magnitude for the fluctuations based on the deviations provided by Mach
 
-    rng = np.random.default_rng()
+    rng = np.random.default_rng(seed)
 
     return rng.normal(loc=0, scale=sigma_a)
