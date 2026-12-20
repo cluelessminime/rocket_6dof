@@ -5,3 +5,9 @@
 #   Model Earth Atmosphere function (altitude, temperature, pressure, density). 
 #   Gravity model (altitude, latitude, longitude).
 #   6-DOF Rotating Earth dynamics simulation + Mass Constant + Constant (CL, CD, Cm) + Quaternions. 
+
+
+# Plan: Andre change to quaternions, add rotating earth, and latitude and longitude gravity and height, atmosphere, model
+# Validate with Rafa
+# Rafa implements cg,cp bla bla bla
+# Andre wind

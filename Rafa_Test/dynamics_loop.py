@@ -58,6 +58,31 @@ def body_to_ecef_matrix(q):
     ])
 
 
+
+def quaternion_to_euler(q):
+    """Convert a scalar-first Body -> ECEF quaternion to 3-2-1 Euler angles [rad]."""
+    w, x, y, z = normalized_quaternion(q)
+
+    # Roll (phi)
+    phi = np.arctan2(
+        2 * (w*x + y*z),
+        1 - 2 * (x*x + y*y)
+    )
+
+    # Pitch (theta)
+    theta = np.arcsin(
+        np.clip(2 * (w*y - z*x), -1.0, 1.0)
+    )
+
+    # Yaw (psi)
+    psi = np.arctan2(
+        2 * (w*z + x*y),
+        1 - 2 * (y*y + z*z)
+    )
+
+    return np.array([phi, theta, psi])
+
+
 def enu_to_ecef_matrix(latitude_deg, longitude_deg):
     """Columns are the local East, North and Up basis vectors in ECEF."""
     lat, lon = np.deg2rad([latitude_deg, longitude_deg])
@@ -265,6 +290,10 @@ def plot_results(t, states):
     altitude = np.array([ get_height_above_ground(r) for r in states[:, 0:3]])
     speed = np.linalg.norm(states[:, 3:6], axis=1)
     qnorm = np.linalg.norm(states[:, 6:10], axis=1)
+    euler_angles = np.array([
+        quaternion_to_euler(q) for q in states[:, 6:10]
+    ])
+    euler_angles_deg = np.rad2deg(euler_angles)
     R_e_enu = enu_to_ecef_matrix(cfg.site_latitude, cfg.site_longitude).T
     # Fixed initial-site ENU basis for short-run displacement diagnostics.
     delta_enu = (states[:, 0:3] - states[0, 0:3]) @ R_e_enu.T
@@ -284,9 +313,9 @@ def plot_results(t, states):
         axes[0, 2].plot(t, delta_enu[:, j], label=label, color=colors[j])
     axes[0, 2].set(title="Displacement from initial position", ylabel="Displacement [m]")
 
-    for j, label in enumerate(["qw", "qx", "qy", "qz"]):
-        axes[1, 0].plot(t, states[:, 6+j], label=label, color=colors[j])
-    axes[1, 0].set(title="Attitude quaternion", ylabel="Quaternion component")
+    for j, label in enumerate(["Roll", "Pitch", "Yaw"]):
+        axes[1, 0].plot(t, euler_angles_deg[:, j], label=label, color=colors[j])
+    axes[1, 0].set(title="Euler angles (Body → ECEF)", ylabel="Angle [deg]")
     for j, label in enumerate(["p", "q", "r"]):
         axes[1, 1].plot(t, states[:, 10+j], label=label, color=colors[j])
     axes[1, 1].set(title="Body rates relative to ECEF", ylabel="Angular rate [rad/s]")
