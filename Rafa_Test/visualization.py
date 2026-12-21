@@ -5,6 +5,7 @@ Expected simulation state history:
     states[:, 3:6]    ECEF-relative velocity expressed in ECEF [m/s]
     states[:, 6:10]   scalar-first Body -> ECEF quaternion [w, x, y, z]
     states[:, 10:13]  Body-relative-to-ECEF angular rates in Body [rad/s]
+    states[:, 13]     optional total mass [kg] (14-state histories)
 
 Example:
     from visualization import visualize_trajectory
@@ -13,7 +14,9 @@ Example:
                          longitude_deg=cfg.site_longitude,
                          ground_height_m=cfg.site_ground_height_m,
                          wind_ecef=cfg.wind_ecef,
-                         rocket_length_m=5.0)
+                         rocket_length_m=5.0,
+                         dry_mass_kg=cfg.mass_dry_kg,
+                         inertia_history=inertia_history)
 
 Only numpy and matplotlib are required. The model is a schematic drawing;
 rocket_length_m changes only its visual size, not the simulated dynamics.
@@ -24,7 +27,8 @@ import argparse
 
 import numpy as np
 import matplotlib.pyplot as plt
-from matplotlib.ticker import MaxNLocator, ScalarFormatter
+from matplotlib.ticker import MaxNLocator, ScalarFormatter, FuncFormatter
+from matplotlib.patches import Rectangle
 from matplotlib.widgets import Slider, Button
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
@@ -181,7 +185,8 @@ def visualize_trajectory(time, states, latitude_deg, longitude_deg,
                          ground_height_m=0.0, show=True, save_path=None,
                          initial_index=0, wind_ecef=None,
                          rocket_length_m=5.0, view_width_lengths=1.9,
-                         follow_vehicle=True):
+                         follow_vehicle=True, dry_mass_kg=None,
+                         inertia_history=None):
     """Render one ENU flight scene; return (figure, time-slider).
 
     The default follow camera moves with the rocket. Zoom changes the camera
@@ -189,14 +194,20 @@ def visualize_trajectory(time, states, latitude_deg, longitude_deg,
     site. The ENU arrows at the vehicle are a translated reference triad:
     they have the same fixed orientation as the ENU axes at the site.
 
+    A 14th state column supplies measured/simulated mass history. Optionally
+    pass dry_mass_kg to display fuel remaining, and inertia_history as (N,3,3)
+    or a constant (3,3) matrix, already calculated by the dynamics code.
+    No mass or inertia dynamics are inferred by this viewer.
+
     Positions and path are in metres, but the rocket model is illustrative.
     Wind is a prescribed ECEF-relative vector (an arrow shows its direction,
     not an equivalent position or a physically scaled length).
     """
     t = np.asarray(time, dtype=float)
     y = np.asarray(states, dtype=float)
-    if t.ndim != 1 or y.shape != (len(t), 13) or len(t) == 0:
-        raise ValueError("Expected time (N,) and states (N,13), with N >= 1.")
+    if (t.ndim != 1 or y.ndim != 2 or y.shape[0] != len(t)
+            or y.shape[1] not in (13, 14) or len(t) == 0):
+        raise ValueError("Expected time (N,) and states (N,13) or (N,14), N >= 1.")
     if not np.all(np.isfinite(t)) or not np.all(np.isfinite(y)):
         raise ValueError("Time and states must be finite.")
     if np.any(np.diff(t) <= 0):
@@ -209,6 +220,20 @@ def visualize_trajectory(time, states, latitude_deg, longitude_deg,
         raise ValueError("rocket_length_m must be positive.")
     if not np.isfinite(view_width_lengths) or not 1.8 <= view_width_lengths <= 30:
         raise ValueError("view_width_lengths must be between 1.8 and 30.")
+
+    mass_history = y[:, 13] if y.shape[1] == 14 else None
+    if mass_history is not None and np.any(mass_history <= 0):
+        raise ValueError("Recorded total mass must be positive.")
+    dry = None if dry_mass_kg is None else float(dry_mass_kg)
+    if dry is not None and (not np.isfinite(dry) or dry <= 0):
+        raise ValueError("dry_mass_kg must be positive and finite.")
+    inertia = None
+    if inertia_history is not None:
+        inertia = np.asarray(inertia_history, dtype=float)
+        if inertia.shape == (3, 3):
+            inertia = np.broadcast_to(inertia, (len(t), 3, 3))
+        if inertia.shape != (len(t), 3, 3) or not np.all(np.isfinite(inertia)):
+            raise ValueError("inertia_history must be finite and shaped (N,3,3) or (3,3).")
 
     L = float(rocket_length_m)
     R_enu_e = _enu_to_ecef(latitude_deg, longitude_deg)
@@ -224,15 +249,15 @@ def visualize_trajectory(time, states, latitude_deg, longitude_deg,
     N = len(t)
     k0 = int(np.clip(initial_index, 0, N-1))
 
-    fig = plt.figure(figsize=(12, 8.6), facecolor=BG)
+    fig = plt.figure(figsize=(14, 9.3), facecolor=BG)
     fig.text(0.055, 0.94, "RAFA-SIM", color=WHITE, fontsize=22,
              fontweight="bold")
     fig.text(0.055, 0.90, "3D flight viewer  /  Local ENU frame  /  Drag to orbit",
              color=MUTED, fontsize=11)
-    mode_text = fig.text(0.72, 0.94, "", color=TRAJECTORY, fontsize=11,
+    mode_text = fig.text(0.69, 0.94, "", color=TRAJECTORY, fontsize=11,
                          fontweight="bold", ha="right")
 
-    ax = fig.add_axes([0.035, 0.205, 0.70, 0.665], projection="3d")
+    ax = fig.add_axes([0.035, 0.205, 0.66, 0.665], projection="3d")
     _style_scene(ax)
 
     # Live 3D scene: all elements use the same local coordinates.
@@ -261,43 +286,92 @@ def visualize_trajectory(time, states, latitude_deg, longitude_deg,
                    for label, c in zip(("+X_B", "+Y_B", "+Z_B"), BODY_COLORS)]
     wind_artist = []
 
-    # Telemetry and reference legend on one compact side panel.
-    panel = fig.add_axes([0.745, 0.22, 0.225, 0.64], facecolor=PANEL)
-    panel.set_xticks([]); panel.set_yticks([])
-    for spine in panel.spines.values():
-        spine.set_visible(False)
-    panel.text(0.08, 0.94, "FLIGHT STATE", color=MUTED, fontsize=9,
-               weight="bold", transform=panel.transAxes)
-    clock = panel.text(0.08, 0.875, "", color=WHITE, fontsize=25,
-                       weight="bold", transform=panel.transAxes)
-    telemetry = panel.text(0.08, 0.79, "", color=WHITE, fontsize=10,
+    # Right-column telemetry: keep the one close-up 3D scene, and add
+    # diagnostic charts without creating a second camera.
+    def card(rect):
+        obj = fig.add_axes(rect, facecolor=PANEL)
+        obj.set_xticks([])
+        obj.set_yticks([])
+        for spine in obj.spines.values():
+            spine.set_visible(False)
+        return obj
+
+    panel = card([0.71, 0.585, 0.265, 0.285])
+    panel.text(0.06, 0.92, "FLIGHT STATE", color=MUTED, fontsize=9,
+               weight="bold", transform=panel.transAxes, va="top")
+    clock = panel.text(0.94, 0.95, "", color=WHITE, fontsize=19,
+                       weight="bold", transform=panel.transAxes,
+                       va="top", ha="right")
+    telemetry = panel.text(0.06, 0.74, "", color=WHITE, fontsize=10,
                            family="monospace", va="top",
-                           linespacing=1.6, transform=panel.transAxes)
-    panel.plot([0.08, 0.92], [0.40, 0.40], color="#34505e",
+                           linespacing=1.38, transform=panel.transAxes)
+    panel.plot([0.06, 0.94], [0.20, 0.20], color="#34505e",
                transform=panel.transAxes, linewidth=0.8)
-    panel.text(0.08, 0.35, "REFERENCE FRAMES", color=MUTED, fontsize=9,
-               weight="bold", transform=panel.transAxes)
-    panel.text(0.08, 0.29, "Fixed ENU directions", color=WHITE, fontsize=9,
-               transform=panel.transAxes)
-    panel.text(0.08, 0.19, "Rotating body directions", color=WHITE, fontsize=9,
-               transform=panel.transAxes)
-    for i, (name, c) in enumerate(zip(("E", "N", "U"), ENU_COLORS)):
-        x = 0.08+i*0.28
-        panel.plot([x, x+0.09], [0.245, 0.245], color=c, linestyle="--",
-                   lw=2, transform=panel.transAxes)
-        panel.text(x+0.12, 0.235, name, color=c, fontsize=10,
-                   transform=panel.transAxes, weight="bold")
-    for i, (name, c) in enumerate(zip(("+X", "+Y", "+Z"), BODY_COLORS)):
-        x = 0.08+i*0.28
-        panel.plot([x, x+0.09], [0.145, 0.145], color=c,
-                   lw=2, transform=panel.transAxes)
-        panel.text(x+0.10, 0.135, name, color=c, fontsize=9,
-                   transform=panel.transAxes, weight="bold")
-    panel.text(0.08, 0.075, "Track", color=TRAJECTORY, fontsize=9,
-               transform=panel.transAxes, weight="bold")
-    if wind_ecef is not None:
-        panel.text(0.46, 0.075, "Wind  →", color=WHITE, fontsize=9,
-                   transform=panel.transAxes)
+    panel.text(0.06, 0.12, "Dashed ENU:", color=MUTED, fontsize=8,
+               transform=panel.transAxes, va="center")
+    for x, name, c in zip((0.31, 0.37, 0.43), ("E", "N", "U"), ENU_COLORS):
+        panel.text(x, 0.12, name, color=c, fontsize=9, weight="bold",
+                   transform=panel.transAxes, va="center")
+    panel.text(0.52, 0.12, "Solid body:", color=MUTED, fontsize=8,
+               transform=panel.transAxes, va="center")
+    for x, name, c in zip((0.74, 0.81, 0.88), ("X", "Y", "Z"), BODY_COLORS):
+        panel.text(x, 0.12, name, color=c, fontsize=9, weight="bold",
+                   transform=panel.transAxes, va="center")
+
+    mass_panel = card([0.71, 0.336, 0.265, 0.239])
+    mass_panel.text(0.06, 0.94, "MASS HISTORY", color=MUTED, fontsize=9,
+                    weight="bold", transform=mass_panel.transAxes, va="top")
+    mass_value = mass_panel.text(0.94, 0.95, "", color=WHITE, fontsize=15,
+                                 weight="bold", ha="right", va="top",
+                                 transform=mass_panel.transAxes)
+    mass_marker = mass_cursor = fuel_fill = fuel_text = None
+    if mass_history is not None:
+        mass_ax = fig.add_axes([0.755, 0.405, 0.207, 0.116], facecolor=PANEL)
+        mass_ax.plot(t, mass_history, color=TRAJECTORY, linewidth=1.9)
+        mass_cursor = mass_ax.axvline(t[k0], color=MUTED, lw=0.8, linestyle="--")
+        mass_marker, = mass_ax.plot([t[k0]], [mass_history[k0]], "o",
+                                    ms=5, color=TRAJECTORY, markeredgecolor=WHITE)
+        mass_ax.set_ylabel("kg", color=MUTED, fontsize=8, labelpad=3)
+        mass_ax.tick_params(colors=MUTED, labelsize=8, length=2, pad=2)
+        mass_ax.xaxis.set_major_locator(MaxNLocator(nbins=4))
+        mass_ax.xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:g} s"))
+        mass_ax.yaxis.set_major_locator(MaxNLocator(nbins=3))
+        mass_ax.grid(alpha=.22, color=MUTED, lw=.5)
+        for side in ("top", "right"):
+            mass_ax.spines[side].set_visible(False)
+        for side in ("left", "bottom"):
+            mass_ax.spines[side].set_color("#547080")
+        if len(t) == 1:
+            mass_ax.set_xlim(t[0]-.5, t[0]+.5)
+        if np.ptp(mass_history) < 1e-8:
+            pad = max(0.01, mass_history[0]*0.01)
+            mass_ax.set_ylim(mass_history[0]-pad, mass_history[0]+pad)
+        if dry is not None:
+            mass_panel.add_patch(Rectangle((0.06, 0.055), 0.88, 0.065,
+                                           transform=mass_panel.transAxes,
+                                           facecolor="#304652", edgecolor="none"))
+            fuel_fill = Rectangle((0.06, 0.055), 0.88, 0.065,
+                                  transform=mass_panel.transAxes,
+                                  facecolor=TRAJECTORY, edgecolor="none")
+            mass_panel.add_patch(fuel_fill)
+            fuel_text = mass_panel.text(0.06, 0.17, "", color=WHITE,
+                                        fontsize=9, va="center",
+                                        transform=mass_panel.transAxes)
+        else:
+            mass_panel.text(0.06, 0.09, "Pass dry_mass_kg for fuel remaining",
+                            color=MUTED, fontsize=8, transform=mass_panel.transAxes)
+    else:
+        mass_panel.text(0.06, 0.58, "No mass state in this history.",
+                        color=MUTED, fontsize=10, transform=mass_panel.transAxes)
+
+    inertia_panel = card([0.71, 0.205, 0.265, 0.12])
+    inertia_panel.text(0.06, 0.93, "INERTIA TENSOR  [kg m²]", color=MUTED,
+                       fontsize=9, weight="bold", va="top",
+                       transform=inertia_panel.transAxes)
+    inertia_text = inertia_panel.text(0.06, 0.68, "", color=WHITE,
+                                      family="monospace", fontsize=9, va="top",
+                                      linespacing=1.27,
+                                      transform=inertia_panel.transAxes)
 
     fig.text(0.055, 0.025,
              f"Illustrative rocket length: {L:g} m  ·  ENU triad translated to rocket"
@@ -386,11 +460,29 @@ def visualize_trajectory(time, states, latitude_deg, longitude_deg,
         clock.set_text(f"{t[k]:.2f} s")
         telemetry.set_text(
             f"E {p[0]:10.2f} m\nN {p[1]:10.2f} m\nU {p[2]:10.2f} m\n"
-            f"|v| {np.linalg.norm(v):8.2f} m/s\n"
-            f"Tilt {tilt:7.1f}°\n"
-            f"p {omega[0]:+9.3f} rad/s\nq {omega[1]:+9.3f} rad/s\n"
-            f"r {omega[2]:+9.3f} rad/s"
-            + (f"\nWind {wind_speed:6.2f} m/s" if wind_ecef is not None else ""))
+            f"Speed {np.linalg.norm(v):8.2f} m/s  Tilt {tilt:5.1f}°\n"
+            f"p {omega[0]:+7.3f}  q {omega[1]:+7.3f}  r {omega[2]:+7.3f}\n"
+            "Body rates [rad/s]"
+            + (f"  Wind {wind_speed:.2f} m/s" if wind_ecef is not None else ""))
+
+        if mass_history is not None:
+            m = mass_history[k]
+            mass_value.set_text(f"{m:.2f} kg")
+            mass_marker.set_data([t[k]], [m])
+            mass_cursor.set_xdata([t[k], t[k]])
+            if dry is not None:
+                fuel0 = max(mass_history[0]-dry, 0.0)
+                fuel = max(m-dry, 0.0)
+                fraction = np.clip(fuel/fuel0, 0.0, 1.0) if fuel0 > 0 else 0.0
+                fuel_fill.set_width(0.88*fraction)
+                fuel_text.set_text(f"Fuel remaining: {fuel:.2f} / {fuel0:.2f} kg  ({100*fraction:.1f}%)")
+
+        if inertia is not None:
+            inertia_text.set_text("\n".join(
+                "[ " + "  ".join(f"{entry: .6f}" for entry in row) + " ]"
+                for row in inertia[k]))
+        else:
+            inertia_text.set_text("Not provided by dynamics.")
         mode_text.set_text("FOLLOW CAMERA" if follow[0] else "TRAJECTORY OVERVIEW")
         fig.canvas.draw_idle()
 
@@ -457,13 +549,13 @@ def _demo():
     """Synthetic plotting fixture; not a physical or optimized trajectory."""
     latitude_deg, longitude_deg = 38.448, -122.4194
     R = _enu_to_ecef(latitude_deg, longitude_deg)
-    t = np.linspace(0, 5, 151)
+    t = np.linspace(0, 8, 201)
     # Illustrative curved path and changing attitude for the viewer.
-    local = np.column_stack((18*t, 5*t, 200-4*t*t))
-    state = np.zeros((len(t), 13))
+    local = np.column_stack((18*t, 5*t, 260-3*t*t))
+    state = np.zeros((len(t), 14))
     state[:, :3] = _site_ecef(latitude_deg, longitude_deg, 0) + local @ R.T
     state[:, 3:6] = np.column_stack((np.full_like(t, 18),
-                                     np.full_like(t, 5), -8*t)) @ R.T
+                                     np.full_like(t, 5), -6*t)) @ R.T
     lat, lon = np.deg2rad([latitude_deg, longitude_deg])
     q0 = np.array([np.cos(lon/2)*np.cos(lat/2),
                    np.sin(lon/2)*np.sin(lat/2),
@@ -483,6 +575,7 @@ def _demo():
         # Body rates consistent with tilt followed by roll.
         state[k, 10:13] = [0.48, 0.13*np.cos(0.48*tk),
                           -0.13*np.sin(0.48*tk)]
+    state[:, 13] = 100.0 - 2.0*np.minimum(t, 5.0)
     return t, state, latitude_deg, longitude_deg
 
 
@@ -492,6 +585,12 @@ if __name__ == "__main__":
     parser.add_argument("--no-show", action="store_true", help="Do not open GUI")
     args = parser.parse_args()
     t, states, lat, lon = _demo()
+    # Example telemetry only: test the display with recorded matrices.
+    fraction = (states[:, 13]-50.0)/50.0
+    dry_inertia = np.diag([0.015, 0.020, 0.020])
+    wet_inertia = np.diag([0.020, 0.030, 0.030])
+    example_inertia = dry_inertia + fraction[:, None, None]*(wet_inertia-dry_inertia)
     visualize_trajectory(t, states, lat, lon, show=not args.no_show,
                          save_path=args.save, initial_index=len(t)//2,
-                         wind_ecef=10*_enu_to_ecef(lat, lon)[:, 0])
+                         wind_ecef=10*_enu_to_ecef(lat, lon)[:, 0],
+                         dry_mass_kg=50.0, inertia_history=example_inertia)

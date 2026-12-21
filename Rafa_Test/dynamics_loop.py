@@ -1,17 +1,18 @@
 """Short, open-loop 6-DOF rigid-body verification simulation.
 
-State convention (13 elements):
+State convention (14 elements):
     y[0:3]   = position in ECEF [m]
     y[3:6]   = velocity relative to ECEF, expressed in ECEF [m/s]
     y[6:10]  = scalar-first unit quaternion, Body -> ECEF
     y[10:13] = angular velocity relative to ECEF, in Body [rad/s]
+    y[13]    = current vehicle mass [kg]
 
 Existing project modules:
     RK4.py              rk4_step(dynamics, t, state, dt)
     Earth_gravity.py    get_gravity(r_e, include_j2), get_site_position(height)
     Earth_atmosphere.py get_atmosphere_at_altitude(height)["rho"]
 
-Run: python dynamics.py
+Run: python dynamics_mass.py (or replace your local dynamics.py)
 """
 
 import numpy as np
@@ -96,6 +97,19 @@ def enu_to_ecef_matrix(latitude_deg, longitude_deg):
     ])
 
 
+def get_inertia(m, m_dot):
+    """Linearly interpolate inertia tensor and compute I_dot from mass."""
+    m_prop_total = cfg.mass_wet_kg - cfg.mass_dry_kg
+    if m_prop_total <= 0.0:
+        return cfg.inertia_dry_kg_m2, np.zeros((3, 3))
+    
+    frac = np.clip((m - cfg.mass_dry_kg) / m_prop_total, 0.0, 1.0)
+    dI_dm = (cfg.inertia_wet_kg_m2 - cfg.inertia_dry_kg_m2) / m_prop_total
+    
+    I = cfg.inertia_dry_kg_m2 + frac * (cfg.inertia_wet_kg_m2 - cfg.inertia_dry_kg_m2)
+    I_dot = dI_dm * m_dot if m_dot != 0.0 and 0.0 < frac <= 1.0 else np.zeros((3, 3))
+    return I, I_dot
+
 def get_altitude(r_e):
     """Return WGS84 ellipsoidal height [m], not height above ground."""
     _, _, altitude = ECEF_TO_GEOGRAPHIC.transform(*r_e)
@@ -110,7 +124,7 @@ def get_height_above_ground(r_e):
 
 
 def initial_state():
-    """Build the 13-element state from the configuration file."""
+    """Build the 14-element state from the configuration file."""
     r_e = get_site_position(altitude_m=cfg.initial_height_m)
     R_enu_e = enu_to_ecef_matrix(cfg.site_latitude, cfg.site_longitude)
     v_e = R_enu_e @ cfg.initial_velocity_enu
@@ -126,7 +140,7 @@ def initial_state():
         q_b_e = np.asarray(cfg.initial_quaternion_b_to_e, dtype=float)
 
     return np.concatenate((
-        r_e, v_e, normalized_quaternion(q_b_e), cfg.initial_body_rates
+        r_e, v_e, normalized_quaternion(q_b_e), cfg.initial_body_rates, [cfg.mass_wet_kg]
     ))
 
 
@@ -169,11 +183,11 @@ def dynamics(t, state):
     v_e = state[3:6]
     q_b_e = state[6:10]
     omega_b_e_b = state[10:13]
+    m = max(state[13], cfg.mass_dry_kg)  # Guard against dipping below dry mass
 
     R_b_e = body_to_ecef_matrix(q_b_e)
     R_e_b = R_b_e.T
     omega_e_e = np.array([0.0, 0.0, cfg.OMEGA_E])
-    I = cfg.inertia_kg_m2
 
     # Environment at this stage of the integration.
     altitude = get_altitude(r_e)
@@ -188,18 +202,22 @@ def dynamics(t, state):
     v_air_b = R_e_b @ (v_e - cfg.wind_ecef)
     f_aero_b, moment_b = aerodynamic_loads(v_air_b, density)
 
-    # Time-dependent propulsion
-    if t < cfg.burn_time_s:
+    # Time-dependent propulsion & mass flow rate
+    if t < cfg.burn_time_s and m > cfg.mass_dry_kg:
         thrust = cfg.thrust_N
+        m_dot = -thrust / (cfg.isp_s * cfg.g0)
     else:
         thrust = 0.0
+        m_dot = 0.0
 
     f_thrust_b = np.array([thrust, 0.0, 0.0])
+    # Variable inertia
+    I, I_dot = get_inertia(m, m_dot)
     
     # Translational kinematics and rotating-frame dynamics.
     r_dot = v_e
     v_dot = (
-        R_b_e @ (f_aero_b + f_thrust_b) / cfg.mass_kg
+        R_b_e @ (f_aero_b + f_thrust_b) / m
         + gravity_e
         - 2.0 * np.cross(omega_e_e, v_e)
         - np.cross(omega_e_e, np.cross(omega_e_e, r_e))
@@ -210,14 +228,28 @@ def dynamics(t, state):
         q_b_e, np.concatenate(([0.0], omega_b_e_b))
     )
 
-    # Euler dynamics use inertial angular velocity, expressed in Body.
+    # Euler dynamics with changing inertia
     omega_earth_b = R_e_b @ omega_e_e
     omega_b_i_b = omega_b_e_b + omega_earth_b
+
+    # Jet damping torque in Body frame [N·m]
+    # m_dot is negative during burn, so (-m_dot) is the positive mass flow rate
+    m_flow = -m_dot
+    l_e = cfg.jet_damping_arm_m
+    moment_jd_b = -m_flow * (l_e ** 2) * np.array([
+        0.0,
+        omega_b_i_b[1],
+        omega_b_i_b[2]
+    ])
+
     omega_dot = np.linalg.solve(
-        I, moment_b - np.cross(omega_b_i_b, I @ omega_b_i_b)
+        I,
+        moment_b + moment_jd_b
+        - np.cross(omega_b_i_b, I @ omega_b_i_b)
+        - I_dot @ omega_b_i_b
     ) + np.cross(omega_b_e_b, omega_earth_b)
 
-    return np.concatenate((r_dot, v_dot, q_dot, omega_dot))
+    return np.concatenate((r_dot, v_dot, q_dot, omega_dot, [m_dot]))
 
 
 
@@ -245,7 +277,7 @@ def run_simulation():
 
     t = np.linspace(0.0, cfg.duration_s, n_steps + 1)
 
-    states = np.empty((n_steps + 1, 13))
+    states = np.empty((n_steps + 1, 14))
     states[0] = initial_state()
 
     for i in range(n_steps):
@@ -340,19 +372,36 @@ def plot_results(t, states):
 
 if __name__ == "__main__":
     time, solution = run_simulation()
-    plot_results(time, solution)
+
+    # Evaluate the same inertia tensor used in dynamics at retained states.
+    # m_dot is irrelevant to the tensor I itself (only to its derivative).
+    inertia_history = np.array([
+        get_inertia(m, 0.0)[0] for m in solution[:, 13]
+    ])
+
     print("Integrated states:", len(time))
     print("Initial height [m]:", get_altitude(solution[0, 0:3]))
     print("Final height [m]:", get_altitude(solution[-1, 0:3]))
     print("Maximum quaternion norm error:",
           np.max(np.abs(np.linalg.norm(solution[:, 6:10], axis=1) - 1.0)))
+    print(f"Initial mass [kg]: {solution[0, 13]:.6f}")
+    print(f"Final mass [kg]:   {solution[-1, 13]:.6f}")
+    print(f"Mass consumed [kg]: {solution[0, 13] - solution[-1, 13]:.6f}")
+    print("Initial inertia tensor [kg m^2]:")
+    print(np.array2string(inertia_history[0], precision=7, suppress_small=True))
+    print("Final inertia tensor [kg m^2]:")
+    print(np.array2string(inertia_history[-1], precision=7, suppress_small=True))
+
+    plot_results(time, solution)
     visualize_trajectory(
-    time,
-    solution,
-    latitude_deg=cfg.site_latitude,
-    longitude_deg=cfg.site_longitude,
-    ground_height_m=cfg.site_ground_height_m,
-    wind_ecef=cfg.wind_ecef,
-    rocket_length_m=5.0,
-    follow_vehicle=True
-)
+        time,
+        solution,
+        latitude_deg=cfg.site_latitude,
+        longitude_deg=cfg.site_longitude,
+        ground_height_m=cfg.site_ground_height_m,
+        wind_ecef=cfg.wind_ecef,
+        rocket_length_m=5.0,
+        follow_vehicle=True,
+        dry_mass_kg=cfg.mass_dry_kg,
+        inertia_history=inertia_history,
+    )
