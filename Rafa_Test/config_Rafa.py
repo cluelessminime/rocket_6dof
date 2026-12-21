@@ -13,9 +13,9 @@ site_longitude = -122.4194
 # Initial conditions (relative to a local East-North-Up frame).
 # Height is above the WGS84 ellipsoid, not above the terrain.
 site_ground_height_m = 0.0   # Assumed ground height above WGS84
-initial_height_m = site_ground_height_m
+initial_height_m = 0.0
 initial_velocity_enu = np.zeros(3)  # Initially stationary # [E, N, U], m/s
-initial_body_rates = np.zeros(3)    # No initial rotation # rad/s, body wrt ECEF
+initial_body_rates = np.array([0.0, 0.0, 0.0])  # No initial rotation # rad/s, body wrt ECEF pitch-roll-yaw
 
 
 # Optional scalar-first Body -> ECEF quaternion [w, x, y, z].
@@ -35,19 +35,33 @@ reference_area_m2 = 0.01
 reference_length_m = 0.1
 
 # Constant aerodynamic coefficients for the verification case
-CD = 0.30
-CL = 0.0
+CD = 0.3
+CL = 0.5
 Cm = 0.0
 
 # Constant body-frame force applied through the centre of mass.
 # Its direction is body +X. No thrust torque is added.
 # Constant propulsion model
-thrust_N = 5000.0
+thrust_N = 10000.0
 burn_time_s = 5.0
 
-# Prescribed wind in ECEF, relative to the rotating Earth [m/s].
-# A zero vector is used for the initial verification case.
-wind_ecef = np.zeros(3)
+# Prescribed wind in NED [North, East, Down] [m/s] relative to the rotating Earth.
+wind_ned = np.array([5.0, 2.0, 0.0])  # e.g., np.array([5.0, 2.0, 0.0])
+
+# Convert geodetic latitude and longitude to radians
+lat = np.deg2rad(site_latitude)
+lon = np.deg2rad(site_longitude)
+
+# Rotation matrix from NED to ECEF
+# Columns are the unit vectors of N, E, D expressed in ECEF coordinates
+R_ned_to_ecef = np.array([
+    [-np.sin(lat) * np.cos(lon), -np.sin(lon), -np.cos(lat) * np.cos(lon)],
+    [-np.sin(lat) * np.sin(lon),  np.cos(lon), -np.cos(lat) * np.sin(lon)],
+    [ np.cos(lat),                0.0,         -np.sin(lat)              ]
+])
+
+# Transform wind vector from NED to ECEF
+wind_ecef = R_ned_to_ecef @ wind_ned
 
 # Fixed-step integration settings
 dt_s = 0.05
@@ -56,3 +70,6 @@ duration_s = 500
 # Output
 show_plots = True
 plot_filename = "test_simulation.png"
+
+
+#Thrust vectoring, aerodynamic and mass thinking, 

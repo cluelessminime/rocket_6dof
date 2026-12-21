@@ -22,6 +22,7 @@ import config_Rafa as cfg
 from RK4 import rk4_step
 from Earth_gravity import get_gravity, get_site_position
 from Earth_atmosphere import get_atmosphere_at_altitude
+from visualization import visualize_trajectory
 
 
 # Keep the coordinate transformation outside the integration loop.
@@ -345,3 +346,13 @@ if __name__ == "__main__":
     print("Final height [m]:", get_altitude(solution[-1, 0:3]))
     print("Maximum quaternion norm error:",
           np.max(np.abs(np.linalg.norm(solution[:, 6:10], axis=1) - 1.0)))
+    visualize_trajectory(
+    time,
+    solution,
+    latitude_deg=cfg.site_latitude,
+    longitude_deg=cfg.site_longitude,
+    ground_height_m=cfg.site_ground_height_m,
+    wind_ecef=cfg.wind_ecef,
+    rocket_length_m=5.0,
+    follow_vehicle=True
+)
