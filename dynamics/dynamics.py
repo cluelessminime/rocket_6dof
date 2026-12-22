@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from aero_coefficients import *
 from mass_inertia import *
 from thrust import *
-from Earth_atmosphere import *
 
 # Plan: 6-DOF Rocket simulator,
 # Goal: Rotating Earth, Wind, Atmosphere, Gravity, Analytical Aerodynamics and Table-based, Thrust, Mass properties, GNC orientated
