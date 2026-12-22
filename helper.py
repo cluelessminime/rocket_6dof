@@ -9,5 +9,7 @@
 
 # Plan: Andre change to quaternions, add rotating earth, and latitude and longitude gravity and height, atmosphere, model
 # Validate with Rafa
-# Rafa implements cg,cp bla bla bla
+# Rafa implements cg,cp bla bla bla Jet damping
 # Andre wind
+
+# Rafa Assumptions: Interpol inertia and varying mass and thrust dependent (done), Constant aerodynamics (to change), Varying cg (to change).
