@@ -4,6 +4,10 @@ from dataclasses import dataclass
 from aero_coefficients import *
 from mass_inertia import *
 from thrust import *
+from earth_geometry import *
+
+from gravity import *
+
 
 # Plan: 6-DOF Rocket simulator,
 # Goal: Rotating Earth, Wind, Atmosphere, Gravity, Analytical Aerodynamics and Table-based, Thrust, Mass properties, GNC orientated
@@ -18,11 +22,42 @@ def state_derivative(
         config: dict    #config rocket.toml as dict
 ) -> np.ndarray:
 
-    # Configuration parameters
+    # ECEF position and velocity, body-to-ECEF quaternion, body rates
+    # relative to ECEF expressed in body coordinates.
+    env = config["environment"]
+    if env["enable_wind"] or config["aerodynamics"]["enable_fluctuations"]:
+        raise NotImplementedError("Wind and coefficient fluctuations are not implemented.")
 
+    dy = np.zeros_like(y)
+
+    sel_R_x = 0
+    sel_R_y = 1
+    sel_R_z = 2
+
+    sel_V_x = 3
+    sel_V_y = 4
+    sel_V_z = 5
+
+    sel_q0      = 6
+    sel_q1      = 7
+    sel_q2      = 8
+    sel_q3      = 9
+
+    sel_omega_x = 10
+    sel_omega_y = 11
+    sel_omega_z = 12
+
+    # Position vector in ECEF
+    R_vec = np.array([
+        [y[sel_R_x]],
+        [y[sel_R_y]],
+        [y[sel_R_z]]
+    ])
+
+    # Configuration parameters
     m_s = config["mass"]["m_s"]
-    m_o_init = config["mass"]["m_init_o"]
-    m_f_init = config["mass"]["m_init_f"]
+    m_o_init = config["mass"]["m_o_init"]
+    m_f_init = config["mass"]["m_f_init"]
     m_dot_p = config["mass"]["m_dot_p"]
 
     m_p_init = m_o_init + m_f_init
@@ -41,27 +76,20 @@ def state_derivative(
     L_ref = config["geometry"]["L_ref"]
     D_ref = config["geometry"]["D_ref"]
 
-    # State definitions
-    # y = [ R_x, R_y, R_z, V_x, V_y, V_z, phi (pitch-x), theta (yaw-y), psi (roll-z), omega_x, omega_y, omega_z ]
-    # ^^ all in earth frame, angles in rad
+    # Earth angular velocity, expressed in ECEF
+    omega_e = np.array([
+        [0.0],
+        [0.0],
+        [7.292115e-5]
+    ])  # rad/s
 
-    dy = np.zeros_like(y)
+    if not env["enable_earth_rotation"]:
+        omega_e.fill(0.0)
 
-    sel_R_x = 0
-    sel_R_y = 1
-    sel_R_z = 2
-
-    sel_V_x = 3
-    sel_V_y = 4
-    sel_V_z = 5
-
-    sel_phi     = 6
-    sel_theta   = 7
-    sel_psi     = 8
-
-    sel_omega_x = 9
-    sel_omega_y = 10
-    sel_omega_z = 11
+    P_atm, rho = 101325.0, 1.225
+    if env["enable_variable_atmosphere"]:
+        from atmosphere import get_atmosphere
+        _, P_atm, rho = get_atmosphere(get_altitude(R_vec))
 
     # Earth-body frame rotation matrix
 
@@ -71,21 +99,22 @@ def state_derivative(
     # v is the vector in earth frame
     # v' is the vector in body frame (v prime)
 
-    c = np.cos
-    s = np.sin
+    # Normalize a private copy for rotation at intermediate RK4 stages.
+    y = y.copy()
+    y[6:10] = normalize_quaternion(y[6:10])
 
     R = np.array([
-        [c(y[sel_psi])*c(y[sel_theta]),
-        s(y[sel_psi])*c(y[sel_theta]),
-        -s(y[sel_theta])],
+        [1 - 2*(y[sel_q2]**2 + y[sel_q3]**2),
+        2*(y[sel_q1]*y[sel_q2] + y[sel_q0]*y[sel_q3]),
+        2*(y[sel_q1]*y[sel_q3] - y[sel_q0]*y[sel_q2])],
 
-        [c(y[sel_psi])*s(y[sel_phi])*s(y[sel_theta]) - c(y[sel_phi])*s(y[sel_psi]),
-        c(y[sel_phi])*c(y[sel_psi]) + s(y[sel_phi])*s(y[sel_psi])*s(y[sel_theta]),
-        c(y[sel_theta])*s(y[sel_phi])],
+        [2*(y[sel_q1]*y[sel_q2] - y[sel_q0]*y[sel_q3]),
+        1 - 2*(y[sel_q1]**2 + y[sel_q3]**2),
+        2*(y[sel_q2]*y[sel_q3] + y[sel_q0]*y[sel_q1])],
 
-        [s(y[sel_phi])*s(y[sel_psi]) + c(y[sel_phi])*c(y[sel_psi])*s(y[sel_theta]),
-        c(y[sel_phi])*s(y[sel_psi])*s(y[sel_theta]) - c(y[sel_psi])*s(y[sel_phi]),
-        c(y[sel_phi])*c(y[sel_theta])]
+        [2*(y[sel_q1]*y[sel_q3] + y[sel_q0]*y[sel_q2]),
+        2*(y[sel_q2]*y[sel_q3] - y[sel_q0]*y[sel_q1]),
+        1 - 2*(y[sel_q1]**2 + y[sel_q2]**2)]
     ])
 
 
@@ -107,42 +136,34 @@ def state_derivative(
 
     V = np.linalg.norm(V_vec)
 
-    # angle of attack
-    cos_alpha = (V_vec.T @ v_c).item() / (V * np.linalg.norm(v_c))
-    alpha = np.arccos(np.clip(cos_alpha, -1.0, 1.0))
+    # Constant-coefficient demonstration model. No force at rest.
+    D_vec = np.zeros_like(V_vec)
+    L_vec = np.zeros_like(V_vec)
+    alpha = 0.0
+    if V > 1e-9:
+        direction = V_vec / V
+        cosine = (direction.T @ v_c).item()
+        normal = v_c - cosine * direction
+        sine = np.linalg.norm(normal)
+        alpha = np.arctan2(sine, cosine)
+        dynamic_force = 0.5 * rho * V**2 * S_ref
+        D_vec = -dynamic_force * drag_coefficient(0, alpha, 0, 0, 0, 0) * direction
+        if sine > 1e-10:
+            L_vec = dynamic_force * lift_coefficient(0, alpha, 0, 0) * normal / sine
 
-    # aero forces, directions and moments
-    L = 0.5 * 1.225 * V**2 * S_ref * lift_coefficient(0,alpha,0,0) #[placeholders]
-    D = 0.5 * 1.225 * V**2 * S_ref * drag_coefficient(0,alpha,0,0) #[placeholders]
-
-    D_vec = - D * V_vec / V
-    L_dir = np.cross(np.cross(V_vec, v_c, axis=0), V_vec, axis=0)
-    L_vec = L * L_dir / np.linalg.norm(L_dir)
-
-    L_prime_vec = R @ L_vec
-    D_prime_vec = R @ D_vec
-
-    aeroforces_prime = np.array([
-        [L_prime_vec[1] + D_prime_vec[1]],
-        [-L_prime_vec[0] - D_prime_vec[0]],
-        [0]
-    ])
-
-    M_aero = cop_position(0,alpha,0,0) * aeroforces_prime
-
-    # thrust [placeholders]
-    T = thrust(0,0,0,0) #[placeholders]
-
-    T_vec = T * v_c
-
-    # moments [placeholders]
-    M = M_aero
+    # Preserve the original sign convention: pressure centre aft of CG.
+    force_b = R @ (L_vec + D_vec)
+    arm = cop_position(0, alpha, 0, 0)
+    M = arm * np.array([[force_b[1, 0]], [-force_b[0, 0]], [0.0]])
 
     # mass [placeholders]
     m_total = instant_mass(t, m_s, m_p_init, m_dot_p)
     m_p = instant_mass_propellant(t, m_p_init, m_dot_p)
     m_f = find_m_f(m_p, ox_fuel_ratio)
     m_o = find_m_o(m_p, ox_fuel_ratio)
+
+    T = thrust(T_vac, T_SL, 101325.0, P_atm) if m_p > 0 else 0.0
+    T_vec = T * v_c
 
     # centers of gravity [placeholders]
     cg_f = instant_cg_f(m_f, m_f_init, cg_f_init, cg_f_final)
@@ -158,48 +179,130 @@ def state_derivative(
 
     J = inertia_tensor(m_s, m_f, m_o, D_ref, L_ref, L_f, L_o, d_s, d_f, d_o)
 
-    # gravity
-    g = 9.8
+    if env["enable_variable_gravity"]:
+        g_vec = get_gravity(R_vec, include_j2=True)
+    else:
+        g_vec = -9.80665 * R_vec / np.linalg.norm(R_vec)
 
-    # linear accelerations
-    forces = np.array([
-            [T_vec[0] + D_vec[0] + L_vec[0]],
-            [T_vec[1] + D_vec[1] + L_vec[1]],
-            [T_vec[2] + D_vec[2] + L_vec[2] + m_total * g]
-        ])
+    # Linear acceleration due to physical forces
+    a_forces = (T_vec + D_vec + L_vec) / m_total
 
-    a = (1/m_total) * forces
+    # Coriolis acceleration
+    a_coriolis = -2 * np.cross(omega_e, V_vec, axis=0)
 
-    # angular accelerations
-    J_inv = np.diag([1/J[0,0], 1/J[1,1], 1/J[2,2]])
+    # Centrifugal acceleration
+    a_centrifugal = -np.cross(
+        omega_e,
+        np.cross(omega_e, R_vec, axis=0),
+        axis=0
+    )
 
+    # Linear acceleration in ECEF
+    a = a_forces + g_vec + a_coriolis + a_centrifugal
+
+    # Angular velocity relative to ECEF, expressed in Body
     omega = np.array([
         [y[sel_omega_x]],
         [y[sel_omega_y]],
         [y[sel_omega_z]]
     ])
 
-    omega_dot = J_inv @ (M - np.cross(omega, J @ omega, axis=0))
+    # Earth's angular velocity expressed in Body
+    omega_earth_b = R @ omega_e
+
+    # Inertial angular velocity expressed in Body
+    omega_inertial = omega + omega_earth_b
+
+    # Inertial rotational dynamics
+    omega_dot_inertial = np.linalg.solve(
+        J,
+        M.reshape(3, 1) - np.cross(
+            omega_inertial,
+            J @ omega_inertial,
+            axis=0
+        )
+    )
+
+    # Angular acceleration relative to ECEF
+    omega_dot = omega_dot_inertial + np.cross(
+        omega,
+        omega_earth_b,
+        axis=0
+    )
 
     # calculate deltas
     dy[sel_R_x] = y[sel_V_x]
     dy[sel_R_y] = y[sel_V_y]
     dy[sel_R_z] = y[sel_V_z]
 
-    dy[sel_phi] = y[sel_omega_x]
-    dy[sel_theta] = y[sel_omega_y]
-    dy[sel_psi] = y[sel_omega_z]
+    # quaternion propagation, hamilton product
+    dy[sel_q0] = 0.5 * (
+        -y[sel_q1]*y[sel_omega_x]
+        -y[sel_q2]*y[sel_omega_y]
+        -y[sel_q3]*y[sel_omega_z]
+    )
 
-    dy[sel_V_x] = a[0]
-    dy[sel_V_y] = a[1]
-    dy[sel_V_z] = a[2]
+    dy[sel_q1] = 0.5 * (
+        y[sel_q0]*y[sel_omega_x]
+        -y[sel_q3]*y[sel_omega_y]
+        +y[sel_q2]*y[sel_omega_z]
+    )
 
-    dy[sel_omega_x] = omega_dot[0]
-    dy[sel_omega_y] = omega_dot[1]
-    dy[sel_omega_z] = omega_dot[2]
+    dy[sel_q2] = 0.5 * (
+        y[sel_q3]*y[sel_omega_x]
+        +y[sel_q0]*y[sel_omega_y]
+        -y[sel_q1]*y[sel_omega_z]
+    )
+
+    dy[sel_q3] = 0.5 * (
+        -y[sel_q2]*y[sel_omega_x]
+        +y[sel_q1]*y[sel_omega_y]
+        +y[sel_q0]*y[sel_omega_z]
+    )
+
+    dy[3:6] = a.ravel()
+    dy[10:13] = omega_dot.ravel()
 
     return dy
 
+def euler_to_quaternion(phi, theta, psi) -> np.ndarray:
+
+    c = np.cos
+    s = np.sin
+
+    q0 = c(phi/2)*c(theta/2)*c(psi/2) + s(phi/2)*s(theta/2)*s(psi/2)
+    q1 = s(phi/2)*c(theta/2)*c(psi/2) - c(phi/2)*s(theta/2)*s(psi/2)
+    q2 = c(phi/2)*s(theta/2)*c(psi/2) + s(phi/2)*c(theta/2)*s(psi/2)
+    q3 = c(phi/2)*c(theta/2)*s(psi/2) - s(phi/2)*s(theta/2)*c(psi/2)
+
+    return np.array([q0, q1, q2, q3])
+
+def quaternion_to_euler(q: np.ndarray) -> np.ndarray:
+
+    q0, q1, q2, q3 = normalize_quaternion(q)
+
+    phi = np.arctan2(
+        2*(q0*q1 + q2*q3),
+        1 - 2*(q1**2 + q2**2)
+    )
+
+    theta = np.arcsin(
+        np.clip(2*(q0*q2 - q3*q1), -1.0, 1.0)
+    )
+
+    psi = np.arctan2(
+        2*(q0*q3 + q1*q2),
+        1 - 2*(q2**2 + q3**2)
+    )
+
+    return np.array([phi, theta, psi])
 
 
+def normalize_quaternion(q: np.ndarray) -> np.ndarray:
 
+    norm = np.linalg.norm(q)
+
+    if norm == 0:
+        raise ValueError("Cannot normalize a zero quaternion")
+
+    return q / norm

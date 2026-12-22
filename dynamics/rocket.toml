@@ -1,15 +1,20 @@
 [simulation]
 t_start = 0.0
-t_end = 200.0
+t_end = 100.0
 dt = 0.01
 method = "RK4"
 seed = 42
 
+[launch_site]
+latitude = 38.0
+longitude = -9.0
+altitude = 100.0
+
 [initial_conditions]
-position = [0.0, 0.0, 0.0]          # m
-velocity = [0.0, 0.0, 0.0]          # m/s
-orientation = [0.0, 0.0, 0.0]       # rad
-angular_velocity = [0.0, 0.0, 0.0]  # rad/s
+position = [0.0, 0.0, 0.0]          # ENU [m]
+velocity = [0.0, 0.0, 0.0]          # ENU [m/s]
+orientation = [0.0, 0.087266, 0.0]  # 5° inclination [rad]
+angular_velocity = [0.0, 0.0, 0.0]  # Body [rad/s]
 
 [environment]
 enable_wind = false
@@ -21,23 +26,23 @@ enable_variable_atmosphere = false
 enable_fluctuations = false
 
 [mass]
-m_s = 39812.0            # kg
-m_o_init = 92738.0       # kg
-m_f_init = 35262.0       # kg
-m_dot_p = 533.33         # kg/s
+m_s = 8.8              # kg
+m_o_init = 0.9         # kg
+m_f_init = 0.3         # kg
+m_dot_p = 0.06         # kg/s
 
 [cg]
-cg_s = 24.73            # m
-cg_f_init = 7.45        # m
-cg_f_final = 5.1        # m
-cg_o_init = 18.5        # m
-cg_o_final = 10.0       # m
+cg_s = 1.05            # m
+cg_f_init = 0.42       # m
+cg_f_final = 0.30      # m
+cg_o_init = 0.80       # m
+cg_o_final = 0.55      # m
 
 [thrust]
-T_SL = 1922000.0        # N
-T_vac = 2085000.0       # N
+T_SL = 150.0           # N
+T_vac = 165.0          # N
 
 [geometry]
-S_ref = 10.75          # m²
-L_ref = 41.0           # m
-D_ref = 3.0            # m
+S_ref = 0.01130973     # m²
+L_ref = 2.0            # m
+D_ref = 0.12           # m

@@ -18,8 +18,7 @@ def lift_coefficient(
         delta
 ) -> float:
 
-    C_lift = lift_interpolator(Mach) * alpha + generic_coefficient * f_g(mach_std_deviation(Mach, delta))
-
+    # Fixed placeholder until interpolation data is available.
     return 0.1
 
 def drag_coefficient(
@@ -31,8 +30,7 @@ def drag_coefficient(
         delta
 ) -> float:
 
-    C_drag = drag_interpolator(Mach) + k1 * alpha**k2 + generic_coefficient * f_g(mach_std_deviation(Mach, delta))  
-
+    # Fixed placeholder until interpolation data is available.
     return 0.1
 
 def cop_position(
@@ -42,8 +40,7 @@ def cop_position(
         delta
 ) -> float:
 
-    cop_pos = a_interpolator(Mach) * alpha**(b_interpolator(Mach)) + generic_coefficient * f_g(mach_std_deviation(Mach, delta))
-
+    # Fixed placeholder until interpolation data is available.
     return 0.1
 
 
