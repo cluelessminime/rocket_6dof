@@ -1,4 +1,4 @@
-"""NorthSpace interactive viewer for a 13-column ECEF state history.
+"""Interactive viewer for a 13-column ECEF state history.
 
 Run python visualization.py alongside main.py and rocket.toml, or call
 visualize_trajectory(times, states, config) after simulate(config).
@@ -9,6 +9,7 @@ Body +Z points toward the nose. Positions and tilt use launch-site ENU.
 import argparse
 
 import numpy as np
+from earth_geometry import *
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MaxNLocator, ScalarFormatter, FuncFormatter
 from matplotlib.patches import Rectangle
@@ -26,36 +27,6 @@ MUTED = "#97adbd"
 TRAJECTORY = "#5eead4"
 ENU_COLORS = ("#fb7185", "#4ade80", "#60a5fa")
 BODY_COLORS = ("#fbbf24", "#c084fc", "#22d3ee")
-
-
-def _enu_to_ecef(latitude_deg, longitude_deg):
-    lat, lon = np.deg2rad([latitude_deg, longitude_deg])
-    s, c = np.sin(lat), np.cos(lat)
-    sl, cl = np.sin(lon), np.cos(lon)
-    return np.array([[-sl, -s*cl, c*cl],
-                     [ cl, -s*sl, c*sl],
-                     [0.0,     c,    s]])
-
-
-def _site_ecef(latitude_deg, longitude_deg, height_m):
-    lat, lon = np.deg2rad([latitude_deg, longitude_deg])
-    c, s = np.cos(lat), np.sin(lat)
-    N = WGS84_A / np.sqrt(1.0 - WGS84_E2*s*s)
-    return np.array([(N + height_m)*c*np.cos(lon),
-                     (N + height_m)*c*np.sin(lon),
-                     (N*(1.0-WGS84_E2) + height_m)*s])
-
-
-def _body_to_ecef(q):
-    q = np.asarray(q, dtype=float)
-    n = np.linalg.norm(q)
-    if n == 0 or not np.isfinite(n):
-        raise ValueError("Invalid quaternion in simulation history.")
-    w, x, y, z = q/n
-    return np.array([
-        [1-2*(y*y+z*z), 2*(x*y-w*z), 2*(x*z+w*y)],
-        [2*(x*y+w*z), 1-2*(x*x+z*z), 2*(y*z-w*x)],
-        [2*(x*z-w*y), 2*(y*z+w*x), 1-2*(x*x+y*y)]])
 
 
 def _line3(artist, xyz):
@@ -219,8 +190,8 @@ def _render(time, states, latitude_deg, longitude_deg,
             raise ValueError("inertia_history must be finite and shaped (N,3,3) or (3,3).")
 
     L = float(rocket_length_m)
-    R_enu_e = _enu_to_ecef(latitude_deg, longitude_deg)
-    site_e = _site_ecef(latitude_deg, longitude_deg, ground_height_m)
+    R_enu_e = enu_to_ecef(latitude_deg, longitude_deg)
+    site_e = site_ecef(latitude_deg, longitude_deg, ground_height_m)
     positions = (y[:, :3]-site_e) @ R_enu_e
     velocities = y[:, 3:6] @ R_enu_e
     wind = np.zeros(3) if wind_ecef is None else np.asarray(wind_ecef, dtype=float)
@@ -394,7 +365,7 @@ def _render(time, states, latitude_deg, longitude_deg,
     def update(value):
         k = min(int(value), N-1)
         p = positions[k]
-        R_b_enu = R_enu_e.T @ _body_to_ecef(y[k, 6:10])
+        R_b_enu = R_enu_e.T @ body_to_ecef(y[k, 6:10])
         width = float(zoom.val)*L if follow[0] else overview_span
         centre = p if follow[0] else overview_centre
         low, high = centre-width/2, centre+width/2
@@ -566,12 +537,12 @@ def visualize_trajectory(times, states, config, *, inertia_history=None,
 def _demo():
     """Synthetic plotting fixture; not a physical or optimized trajectory."""
     latitude_deg, longitude_deg = 38.448, -122.4194
-    R = _enu_to_ecef(latitude_deg, longitude_deg)
+    R = enu_to_ecef(latitude_deg, longitude_deg)
     t = np.linspace(0, 8, 201)
     # Illustrative curved path and changing attitude for the viewer.
     local = np.column_stack((18*t, 5*t, 260-3*t*t))
     state = np.zeros((len(t), 14))
-    state[:, :3] = _site_ecef(latitude_deg, longitude_deg, 0) + local @ R.T
+    state[:, :3] = site_ecef(latitude_deg, longitude_deg, 0) + local @ R.T
     state[:, 3:6] = np.column_stack((np.full_like(t, 18),
                                      np.full_like(t, 5), -6*t)) @ R.T
     lat, lon = np.deg2rad([latitude_deg, longitude_deg])
@@ -598,7 +569,7 @@ def _demo():
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="NorthSpace close-up viewer demo")
+    parser = argparse.ArgumentParser(description="Close-up viewer demo")
     parser.add_argument("--save", help="Save a screenshot as a PNG")
     parser.add_argument("--no-show", action="store_true", help="Do not open GUI")
     parser.add_argument("--demo", action="store_true", help="Use synthetic data")

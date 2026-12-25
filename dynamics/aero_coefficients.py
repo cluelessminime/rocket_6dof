@@ -11,72 +11,31 @@ import numpy as np
 # C_D = C'_D + C_D_fr * f_g(sigma_a)
 # d_CoP = d'_CoP + C_CoP_fr * f_g(sigma_a)
 
-def lift_coefficient(
+def get_aero_coefficients(
         Mach,
         alpha,
-        generic_coefficient, # make zero to turn off fluctuations
-        delta
-) -> float:
+        config
+) -> tuple[float, float, float]:
 
-    # Fixed placeholder until interpolation data is available.
-    return 0.1
+    aero = config["aerodynamics"]
+    model = aero["model"]
 
-def drag_coefficient(
-        Mach,
-        alpha,
-        k1,
-        k2,
-        generic_coefficient, # make zero to turn off fluctuations
-        delta
-) -> float:
+    if model == "fixed":
 
-    # Fixed placeholder until interpolation data is available.
-    return 0.1
+        C_L = aero["fixed"]["C_L"]
+        C_D = aero["fixed"]["C_D"]
+        d_CoP = aero["fixed"]["d_CoP"]
 
-def cop_position(
-        Mach,
-        alpha,
-        generic_coefficient, # make zero to turn off fluctuations
-        delta
-) -> float:
+    elif model == "tabulated":
 
-    # Fixed placeholder until interpolation data is available.
-    return 0.1
+        raise NotImplementedError("Tabulated aerodynamics")
 
+    elif model == "semiempirical":
 
+        raise NotImplementedError("Semi-empirical aerodynamics")
 
-def lift_interpolator(Mach) -> float:
-    # Interpolating function from set of data
+    else:
 
-    return 1
+        raise ValueError(f"Unknown aerodynamic model: {model}")
 
-def drag_interpolator(Mach) -> float:
-    # Interpolating function from set of data at alpha = 0
-
-    return 1
-
-def a_interpolator(Mach) -> float:
-    # Interpolating function froms set of data with CoP modelled as a power function
-
-    return 1
-
-def b_interpolator(Mach) -> float:
-    # Interpolating function froms set of data with CoP modelled as a power function
-
-    return 1
-
-
-
-def mach_std_deviation(Mach, delta) -> float:
-    # Decides how close you need to be to Mach = 1 to feel fluctuations at maximum magnituded
-
-    sigma_a = np.exp(-((Mach - 1) / delta)**2)
-    
-    return sigma_a
-
-def f_g(sigma_a, seed) -> float:
-    # Generates a random magnitude for the fluctuations based on the deviations provided by Mach
-
-    rng = np.random.default_rng(seed)
-
-    return rng.normal(loc=0, scale=sigma_a)
+    return C_L, C_D, d_CoP

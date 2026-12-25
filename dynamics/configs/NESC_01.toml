@@ -1,0 +1,57 @@
+[simulation]
+t_start = 0.0
+t_end = 30.0
+dt = 0.01
+method = "rk4"          # "rk4" or "euler"
+seed = 42
+
+[launch_site]
+latitude = 0.0
+longitude = 0.0
+altitude = 0.0
+
+[initial_conditions]
+position = [0.0, 0.0, 9144.0]          # ENU [m]
+velocity = [0.0, 0.0, 0.0]             # ENU [m/s]
+orientation = [180.0, 0.0, 90.0]       # ENU [deg]
+angular_velocity = [-0.004178073, 0.0, 0.0]  # ENU [deg/s]
+
+[environment]
+enable_wind = false
+enable_earth_rotation = true
+enable_variable_gravity = true
+enable_variable_atmosphere = false
+
+[wind]
+velocity_enu = [0.0, 0.0, 0.0]         # ENU [m/s]
+
+[aerodynamics]
+model = "fixed"                         # "fixed", "tabulated", "semiempirical"
+enable_fluctuations = false
+
+[mass]
+m_s = 8.8               # kg
+m_o_init = 0.9          # kg
+m_f_init = 0.3          # kg
+m_dot_p = 0.0          # kg/s
+
+[cg]
+cg_s = 1.05             # m
+cg_f_init = 0.42        # m
+cg_f_final = 0.30       # m
+cg_o_init = 0.80        # m
+cg_o_final = 0.55       # m
+
+[inertia] #leave at zero to automatically calculate inertia tensor
+diagonal = [0.0, 0.0, 0.0]
+
+[thrust]
+T_SL = 0.0              # N
+T_vac = 0.0             # N
+z_nozzle = 0.0          # m
+R_nozzle = 0.0          # m
+
+[geometry]
+S_ref = 0.0             # m²
+L_ref = 2.0             # m
+D_ref = 0.12            # m
