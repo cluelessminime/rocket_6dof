@@ -1,0 +1,70 @@
+[simulation]
+t_start = 0.0
+t_end = 300.0
+dt = 0.01
+method = "rk4"        #"rk4" or "euler"
+seed = 42
+
+[launch_site]
+latitude = 0.0
+longitude = 0.0
+altitude = 0.0
+
+[initial_conditions]
+position = [0.0, 0.0, 0.0]          # ENU [m]
+velocity = [0.0, 0.0, 0.0]          # ENU [m/s]
+orientation = [0.0, 0.0, 0.0]       # [X,Y,Z] angles [deg], intrinsic Z-Y-X rotation order, relative to ENU
+angular_velocity = [0.0, 0.0, 0.0]  # [deg/s] relative to ECEF
+
+[environment]
+enable_wind = false
+enable_earth_rotation = false
+enable_variable_gravity = true
+enable_variable_atmosphere = true
+
+[wind]
+velocity_enu = [0.0, 0.0, 0.0]     # ENU [m/s]
+
+[aerodynamics]
+model = "tabulated"
+enable_fluctuations = false
+
+[aerodynamics.fixed]
+C_L = 0.1
+C_D = 0.1
+d_CoP = 0.2
+
+[aerodynamics.tabulated]
+k1 = 1.4
+k2 = 2.0
+alpha_floor_deg = 1.0
+delta = 0.2
+fractions = [0.02, 0.02, 0.02]
+
+[mass]
+m_s = 39812.0               # kg
+m_o_init = 92738.0          # kg
+m_f_init = 35262.0          # kg
+m_dot_p = 533.33          # kg/s
+
+[cg]
+cg_s = 24.73           # m from base
+cg_f_init = 7.45
+cg_f_final = 5.1
+cg_o_init = 18.5
+cg_o_final = 10.0
+
+[inertia] #leave at zero to automatically calculate inertia tensor
+diagonal = [0.0, 0.0, 0.0]
+
+[thrust]
+T_SL = 1922000.0            # N
+T_vac = 2085000.0           # N
+z_nozzle = 0.0          # nozzle exit axial position [m]
+R_nozzle = 0.0          # nozzle exit radius [m]
+                        # leave at zeros to assume point-nozzle
+
+[geometry]
+S_ref = 10.75      # m²
+L_ref = 41.0             # m
+D_ref = 3.0            # m

@@ -135,12 +135,148 @@ def _style_scene(ax):
     ax.view_init(elev=22, azim=-57)
 
 
+def _aero_history(t, y, config, wind):
+    """Reconstruct loads at saved states, using the solver's body +Z convention."""
+    import aero_coefficients as ac
+    from mass_inertia import instant_cg, instant_cg_f, instant_cg_o
+    if config["environment"]["enable_variable_atmosphere"]:
+        from atmosphere import get_atmosphere
+    noisy = config["aerodynamics"].get("enable_fluctuations", False)
+    sample = ac.make_aero_sampler(config) if noisy else lambda: config
+    m, c = config["mass"], config["cg"]
+    f0, o0 = m["m_f_init"], m["m_o_init"]
+    area = config["geometry"]["S_ref"]
+    rows = []
+    for i, (time, state) in enumerate(zip(t, y)):
+        # The last state has no next integration step. Reuse the last step's noise.
+        if i == 0 or i < len(t)-1:
+            cfg = sample()
+        frac = max(0., 1-m["m_dot_p"]*time/(f0+o0)) if f0+o0 else 0.
+        f, o = f0*frac, o0*frac
+        cf = instant_cg_f(f, f0, c["cg_f_init"], c["cg_f_final"]) if f0 else 0.
+        co = instant_cg_o(o, o0, c["cg_o_init"], c["cg_o_final"]) if o0 else 0.
+        cg = instant_cg(m["m_s"], f, o, c["cg_s"], cf, co)
+        v = state[3:6] - wind
+        speed = np.linalg.norm(v)
+        if speed <= 1e-9:
+            rows.append([cg, np.nan, 0., 0., np.nan, *np.zeros(6)])
+            continue
+        temp, rho = 288.15, 1.225
+        if config["environment"]["enable_variable_atmosphere"]:
+            altitude = get_altitude(state[:3])
+            if altitude < 0 and i == len(t)-1:
+                import warnings
+                warnings.warn("Final point below sea level. Using sea-level atmosphere there.")
+                altitude = 0.
+            temp, _, rho = get_atmosphere(altitude)
+        unit = v / speed
+        nose = body_to_ecef(state[6:10])[:, 2]
+        cosine = unit @ nose
+        normal = nose - cosine * unit
+        sine = np.linalg.norm(normal)
+        alpha = np.arctan2(sine, cosine)
+        mach = speed / np.sqrt(1.4*287.05*temp)
+        q = .5*rho*speed**2
+        if area == 0:
+            cl, cd, arm = 0., 0., np.nan
+        else:
+            cl, cd, arm = ac.get_aero_coefficients(mach, alpha, cfg)
+        lift = q*area*cl*normal/sine if sine > 1e-10 else np.zeros(3)
+        drag = -q*area*cd*unit
+        rows.append([cg, arm, mach, q, np.degrees(alpha), *lift, *drag])
+    return np.asarray(rows)
+
+
+def _aero_panel(fig, card, ax, t, data, rotation, length, slider):
+    """Plot force and arm histories. Coordinates and vectors are in site ENU."""
+    lift_color, drag_color, cp_color = "#54dbff", "#ff946c", "#e2adff"
+    cg, arm, mach, q, alpha = data[:, :5].T
+    vectors = data[:, 5:].reshape(-1, 2, 3) @ rotation
+    forces = np.linalg.norm(vectors, axis=2)
+    peak = float(forces.max())
+    panel = card([.023, .205, .24, .665])
+    def label(x, y, s, color=MUTED, size=9, **kw):
+        return panel.text(x, y, s, color=color, fontsize=size,
+                          transform=panel.transAxes, va="center", **kw)
+    label(.07, .95, "AERODYNAMIC LOADS", weight="bold")
+    values = []
+    for x, name, color in [(0.07, "Lift", lift_color), (.54, "Drag", drag_color)]:
+        label(x, .88, name, color, 10, weight="bold")
+        values.append(label(x, .827, "", WHITE, 12, weight="bold"))
+    cursors, plots = [], []
+    def plot(bottom, height, curves):
+        a = fig.add_axes([.065, bottom, .184, height], facecolor=PANEL)
+        plots.append(a)
+        for series, color in curves:
+            a.plot(t, series, color=color, lw=1.45)
+        a.set_xlim(t[0], t[-1] if len(t)>1 else t[0]+1)
+        a.tick_params(colors=MUTED, labelsize=8, length=0, pad=4)
+        a.xaxis.set_major_locator(MaxNLocator(4))
+        a.xaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:g}s"))
+        a.yaxis.set_major_locator(MaxNLocator(3))
+        a.grid(color=MUTED, alpha=.17)
+        for spine in a.spines.values():
+            spine.set_visible(False)
+        cursors.append(a.axvline(t[0], color=WHITE, lw=1, ls="--"))
+    plot(.605, .112, [(forces[:,0], lift_color), (forces[:,1], drag_color)])
+    label(.07, .513, "CP relative to CG", cp_color, 10, weight="bold")
+    distance = label(.07, .46, "", WHITE, 11, weight="bold")
+    plot(.378, .101, [(arm, cp_color)])
+    label(.07, .205, "Arm in metres  ·  positive forward", size=8)
+    info = label(.07, .13, "", WHITE, 9, family="monospace", linespacing=1.6)
+    status = label(.07, .043, "", cp_color, 8, weight="bold")
+    def seek(event):
+        if event.inaxes in plots and event.xdata is not None and event.button == 1:
+            slider.set_val(int(np.argmin(abs(t-event.xdata))))
+    fig.canvas.mpl_connect("button_press_event", seek)
+    ax.computed_zorder = False
+    ax.set_box_aspect((1,1,1), zoom=.87)
+    artists = []
+    def update(k, p, nose, visible):
+        for artist in artists:
+            artist.remove()
+        artists.clear()
+        for cursor in cursors:
+            cursor.set_xdata([t[k]]*2)
+        for value, force in zip(values, forces[k]):
+            value.set_text(f"{force:.4g} N")
+        d = arm[k]
+        valid = np.isfinite(d)
+        distance.set_text(
+            f"{abs(d):.4g} m {'forward' if d>=0 else 'aft'}"
+            if valid else "CP unavailable"
+        )
+        aoa = f"{alpha[k]:.2f}°" if np.isfinite(alpha[k]) else "—"
+        info.set_text(f"Mach {mach[k]:.3f}    α {aoa}\nDynamic pressure {q[k]/1000:.3g} kPa")
+        off = valid and not 0 <= cg[k]+d <= length
+        status.set_text("CP outside vehicle" if off else ("High incidence (>10°)" if alpha[k]>10 else ""))
+        if not visible:
+            return
+        def dot(at, col, style):
+            artists.append(ax.plot(*at, style, color=col, ms=7, mec=BG, zorder=19)[0])
+        dot(p, WHITE, "o")
+        if not valid:
+            return
+        cp = p + d*nose
+        limits = np.array([ax.get_xlim(), ax.get_ylim(), ax.get_zlim()])
+        if np.any((cp < limits[:,0]) | (cp > limits[:,1])):
+            status.set_text(("CP outside vehicle" if off else "CP off screen") + " · Zoom out")
+            return
+        artists.append(ax.plot(*np.stack([p, cp]).T, "--", lw=1.4, color=cp_color, zorder=12)[0])
+        dot(cp, cp_color, "D")
+        for vec, color in zip(vectors[k], (lift_color, drag_color)):
+            if np.linalg.norm(vec)>1e-12:
+                artists.append(ax.quiver(*cp, *(vec*(.58*length/peak)), color=color,
+                                         linewidth=2.7, arrow_length_ratio=.22, zorder=16))
+    return update, peak
+
+
 def _render(time, states, latitude_deg, longitude_deg,
                          ground_height_m=0.0, show=True, save_path=None,
                          initial_index=0, wind_ecef=None,
                          rocket_length_m=5.0, view_width_lengths=1.9,
                          follow_vehicle=True, dry_mass_kg=None,
-                         inertia_history=None):
+                         inertia_history=None, aero=None):
     """Render one ENU flight scene; return (figure, time-slider).
 
     The default follow camera moves with the rocket. Zoom changes the camera
@@ -203,7 +339,7 @@ def _render(time, states, latitude_deg, longitude_deg,
     N = len(t)
     k0 = int(np.clip(initial_index, 0, N-1))
 
-    fig = plt.figure(figsize=(14, 9.3), facecolor=BG)
+    fig = plt.figure(figsize=(16 if aero is not None else 14, 9.3), facecolor=BG)
     fig.text(0.055, 0.94, "NORTHSPACE", color=WHITE, fontsize=22,
              fontweight="bold")
     fig.text(0.055, 0.90, "3D flight viewer  /  Local ENU frame  /  Drag to orbit",
@@ -211,7 +347,7 @@ def _render(time, states, latitude_deg, longitude_deg,
     mode_text = fig.text(0.69, 0.94, "", color=TRAJECTORY, fontsize=11,
                          fontweight="bold", ha="right")
 
-    ax = fig.add_axes([0.035, 0.205, 0.66, 0.665], projection="3d")
+    ax = fig.add_axes([.267,.205,.44,.665] if aero is not None else [0.035, 0.205, 0.66, 0.665], projection="3d")
     _style_scene(ax)
 
     # Live 3D scene: all elements use the same local coordinates.
@@ -328,7 +464,7 @@ def _render(time, states, latitude_deg, longitude_deg,
                                       linespacing=1.27,
                                       transform=inertia_panel.transAxes)
 
-    fig.text(0.055, 0.025,
+    footer = fig.text(0.055, 0.025,
              f"Illustrative rocket length: {L:g} m  ·  ENU triad translated to rocket"
              "  ·  Up = site tangent-frame height  ·  Vectors show directions",
              color=MUTED, fontsize=8)
@@ -353,6 +489,18 @@ def _render(time, states, latitude_deg, longitude_deg,
         button.label.set_color(WHITE)
         button.label.set_fontsize(10)
 
+    frames = [aero is None]
+    if aero is not None:
+        axes_button = Button(fig.add_axes([.61,.055,.15,.035]), "Show axes", color=PANEL, hovercolor="#29485b")
+        axes_button.label.set_color(WHITE)
+        def toggle_axes(event):
+            frames[0] = not frames[0]
+            axes_button.label.set_text("Hide axes" if frames[0] else "Show axes")
+            update(slider.val)
+        axes_button.on_clicked(toggle_axes)
+        fig._axes_button = axes_button
+        draw_loads, peak = _aero_panel(fig, card, ax, t, aero, R_enu_e, L, slider)
+        footer.set_text(f"White circle = CG    ·    Purple diamond = CP    ·    Peak force {peak:.4g} N = 0.58 rocket lengths    ·    Click either chart to seek    ·    Increase view width for distant CP")
     follow = [bool(follow_vehicle)]
     playing = [False]
     timer = fig.canvas.new_timer(interval=40)
@@ -375,15 +523,20 @@ def _render(time, states, latitude_deg, longitude_deg,
         # Clip both past and future paths to the active camera cube.
         _line3(trail, _clip_track(positions[:k+1], low, high))
         _line3(future, _clip_track(positions[k:], low, high))
-        mesh.set_verts([p + L*(face @ R_b_enu.T) for face in faces])
+        origin = p
+        if aero is not None:
+            origin = p + (.49*L-aero[k,0])*R_b_enu[:,2]
+        mesh.set_verts([origin + L*(face @ R_b_enu.T) for face in faces])
 
         # At flight scale use a marker when the model would be subpixel.
         compact = width > 60*L
+        if aero is not None:
+            draw_loads(k, p, R_b_enu[:,2], not compact)
         marker.set_visible(compact)
         _line3(marker, p[None, :])
         mesh.set_visible(not compact)
         for artist in enu_lines + body_lines + enu_labels + body_labels:
-            artist.set_visible(not compact)
+            artist.set_visible(not compact and frames[0])
 
         # Two coincident origins at rocket centre, distinct lengths/line styles.
         for j in range(3):
@@ -511,7 +664,10 @@ def _render(time, states, latitude_deg, longitude_deg,
 
 def visualize_trajectory(times, states, config, *, inertia_history=None,
                          wind_ecef=None, rocket_length_m=None, **options):
-    """Use NorthSpace TOML settings. Optional wind is a constant ECEF vector."""
+    """Reconstruct loads at saved times. Pass show_aero=False for the original layout.
+    Assumes tail-based CG stations and positive aft d_CoP. Seeded replay requires
+    one make_aero_sampler draw per step and the complete unmodified state history.
+    """
     site = config["launch_site"]
     y = np.asarray(states, dtype=float)
     mass = config.get("mass", {})
@@ -529,9 +685,15 @@ def visualize_trajectory(times, states, config, *, inertia_history=None,
         rocket_length_m = config.get("geometry", {}).get("L_ref", 5.0)
     if wind_ecef is not None:
         wind_ecef = np.asarray(wind_ecef).reshape(3)
+    aero = None
+    if options.pop("show_aero", True) and "aerodynamics" in config:
+        if wind_ecef is None and config["environment"]["enable_wind"]:
+            from wind import get_wind
+            wind_ecef = get_wind(config).reshape(3)
+        aero = _aero_history(times, y, config, np.zeros(3) if wind_ecef is None else wind_ecef)
     return _render(times, y, site["latitude"], site["longitude"], site["altitude"],
                    dry_mass_kg=mass.get("m_s"), rocket_length_m=rocket_length_m,
-                   inertia_history=inertia_history, wind_ecef=wind_ecef, **options)
+                   inertia_history=inertia_history, wind_ecef=wind_ecef, aero=aero, **options)
 
 
 def _demo():
@@ -588,3 +750,4 @@ if __name__ == "__main__":
         times, states = simulate(config)
         visualize_trajectory(times, states, config, show=not args.no_show,
                              save_path=args.save)
+

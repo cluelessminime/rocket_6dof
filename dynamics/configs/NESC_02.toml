@@ -26,8 +26,21 @@ enable_variable_atmosphere = false
 velocity_enu = [0.0, 0.0, 0.0]         # ENU [m/s]
 
 [aerodynamics]
-model = "fixed"    # "fixed", "tabulated", "semiempirical"
+model = "tabulated"
 enable_fluctuations = false
+
+[aerodynamics.fixed]
+C_L = 0.1
+C_D = 0.1
+d_CoP = 0.2
+
+[aerodynamics.tabulated]
+k1 = 1.4
+k2 = 2.0
+alpha_floor_deg = 1.0
+arm_scale = 1.0
+delta = 0.2
+fractions = [0.02, 0.02, 0.02]
 
 [mass]
 m_s = 8.8               # kg

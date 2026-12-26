@@ -11,6 +11,7 @@ import tkinter as tk
 from tkinter import filedialog
 
 from dynamics import state_derivative, euler_to_quaternion, normalize_quaternion, quaternion_product
+from aero_coefficients import make_aero_sampler
 from earth_geometry import geographic_to_ecef, ecef_to_geographic, get_height_above_ground
 from ODE_solver import rk4_step, euler_step
 from visualizer import visualize_trajectory
@@ -75,14 +76,13 @@ def simulate(config):
         raise ValueError(f"Unsupported integration method: {method}")
 
     solver = solvers[method]
-
+    sample = make_aero_sampler(config)
     for i, t in enumerate(times[:-1]):
         h = times[i+1] - t
 
         try:
             with np.errstate(divide="raise", invalid="raise", over="raise"):
-                y = solver(state_derivative, t, states[i], h, config)
-
+                y = solver(state_derivative, t, states[i], h, sample())
                 if not np.isfinite(y).all():
                     raise FloatingPointError(f"Non-finite {method} result")
 

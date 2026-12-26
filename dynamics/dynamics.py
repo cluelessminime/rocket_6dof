@@ -1,7 +1,7 @@
 import numpy as np
 from dataclasses import dataclass
 
-from aero_coefficients import *
+from aero_coefficients import get_aero_coefficients
 from wind import *
 from mass_inertia import *
 from thrust import *
@@ -16,8 +16,6 @@ def state_derivative(
 ) -> np.ndarray:
 
     env = config["environment"]
-    if config["aerodynamics"]["enable_fluctuations"]:
-        raise NotImplementedError("Coefficient fluctuations are not implemented.")
 
     dy = np.zeros_like(y)
 
@@ -79,7 +77,9 @@ def state_derivative(
 
     temperature, P_atm, rho = 288.15, 101325.0, 1.225
     if env["enable_variable_atmosphere"]:
-        temperature, P_atm, rho = get_atmosphere(get_altitude(R_vec))
+        altitude = get_altitude(R_vec)
+
+        temperature, P_atm, rho = get_atmosphere(max(0.0, altitude))
 
     # earth-body frame rotation matrix
 
@@ -134,8 +134,8 @@ def state_derivative(
     V = np.linalg.norm(V_air)
 
     # mach
-    gamma = 1.4       # specific heat ratio
-    R_constant = 287.05        # specific gas constant of air [J/(kg·K)]
+    gamma = 1.4                 # specific heat ratio
+    R_constant = 287.05         # specific gas constant of air [J/(kg·K)]
 
     a = np.sqrt(gamma * R_constant * temperature)
 
@@ -160,7 +160,7 @@ def state_derivative(
 
     # preserve the original sign convention: pressure centre aft of CG.
     force_b = R @ (L_vec + D_vec)
-    M = d_CoP * np.array([[force_b[1, 0]], [-force_b[0, 0]], [0.0]])
+    M = -d_CoP * np.array([[force_b[1, 0]], [-force_b[0, 0]], [0.0]])
 
     # mass 
     m_total = instant_mass(t, m_s, m_p_init, m_dot_p)

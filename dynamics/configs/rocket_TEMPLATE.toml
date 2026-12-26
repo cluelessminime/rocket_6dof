@@ -1,8 +1,8 @@
 [simulation]
 t_start = 0.0
 t_end = 100.0
-dt = 0.02
-method = "euler"        #"rk4" or "euler"
+dt = 0.01
+method = "rk4"        #"rk4" or "euler"
 seed = 42
 
 [launch_site]
@@ -26,13 +26,20 @@ enable_variable_atmosphere = true
 velocity_enu = [10.0, 5.0, 0.0]     # ENU [m/s]
 
 [aerodynamics]
-model = "fixed"                     # "fixed", "tabulated", "semiempirical"
+model = "tabulated"
 enable_fluctuations = false
 
 [aerodynamics.fixed]
 C_L = 0.1
 C_D = 0.1
-d_CoP = 0.2             # m
+d_CoP = 0.2
+
+[aerodynamics.tabulated]
+k1 = 1.4
+k2 = 2.0
+alpha_floor_deg = 1.0
+delta = 0.2
+fractions = [0.02, 0.02, 0.02]
 
 [mass]
 m_s = 8.8               # kg
